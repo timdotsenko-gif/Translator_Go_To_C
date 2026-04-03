@@ -4,11 +4,17 @@ import "fmt"
 
 func main() {
 	var a int = 5
-	var c string = "Proverka"
+	var b int = 2
+	var pi float = 1.337
+	var c string = "Hello, its Test"
+	var flag int = 1
 
 	fmt.Println("")
 	fmt.Println("Variable Declaration:")
 	fmt.Println("int: ", a)
+	fmt.Println("double: ", b)
+	fmt.Println("float: ", pi)
+	fmt.Println("flag: ", flag)
 	fmt.Println("string: ", c)
 
 	fmt.Println("")
@@ -42,5 +48,22 @@ func main() {
 	}
 
 	fmt.Println("")
+	fmt.Println("Bool:")
+	var ok bool = true
+	var no bool = false
+	fmt.Println("ok: ", ok)
+	fmt.Println("no: ", no)
+	if ok {
+		fmt.Println("if bool: true branch")
+	}
+	if no == false {
+		fmt.Println("bool == false ok")
+	}
+	if ok && true {
+		fmt.Println("bool && ok")
+	}
+
+	fmt.Println("")
+
 	return
 }

@@ -13,6 +13,16 @@ int yylex(void);
 
 #define TY_INT 0
 #define TY_STRING 1
+#define TY_FLOAT 2
+#define TY_BOOL 3
+
+static int ty_is_condition(int ty) {
+    return ty == TY_INT || ty == TY_BOOL;
+}
+
+static int ty_is_arith(int ty) {
+    return ty == TY_INT || ty == TY_FLOAT;
+}
 
 typedef struct Symbol {
     char *name;
@@ -111,16 +121,27 @@ static void emit_println(void) {
     for (int i = 0; i < nargs_print; i++) {
         if (i) printf(" ");
         if (arg_ty[i] == TY_INT) printf("%%d");
+        else if (arg_ty[i] == TY_FLOAT) printf("%%g");
+        else if (arg_ty[i] == TY_BOOL) printf("%%d");
         else printf("%%s");
     }
     printf("\\n\"");
-    for (int i = 0; i < nargs_print; i++)
-        printf(", %s", arg_code[i]);
+    for (int i = 0; i < nargs_print; i++) {
+        if (arg_ty[i] == TY_BOOL)
+            printf(", (int)(%s)", arg_code[i]);
+        else
+            printf(", %s", arg_code[i]);
+    }
     printf(");\n");
 }
 
 static const char *c_type(int ty) {
-    return ty == TY_INT ? "int" : "const char *";
+    switch (ty) {
+    case TY_INT: return "int";
+    case TY_FLOAT: return "double";
+    case TY_BOOL: return "bool";
+    default: return "const char *";
+    }
 }
 %}
 
@@ -128,6 +149,7 @@ static const char *c_type(int ty) {
 
 %union {
     int ival;
+    double fval;
     char *sval;
     struct {
         int ty;
@@ -137,12 +159,14 @@ static const char *c_type(int ty) {
 }
 
 %token PACKAGE IMPORT FUNC VAR RETURN IF ELSE FOR
-%token T_INT T_STRING
+%token T_INT T_FLOAT T_BOOL T_STRING
+%token TRUE_LIT FALSE_LIT
 %token FMT_PRINTLN
 %token COLONEQ EQEQ NE LE GE ANDAND OROR
 %token LT GT PLUS MINUS STAR SLASH ASSIGN PLUSPLUS MINUSMINUS
 %token LBRACE RBRACE LPAREN RPAREN COMMA SEMI
 %token <ival> INT_LIT
+%token <fval> FLOAT_LIT
 %token <sval> IDENT STR_LIT
 
 %type <expr> expr opt_expr
@@ -204,7 +228,7 @@ block_open
     {
         $$ = (void *)sym_stack;
         if (sym_stack == NULL) {
-            printf("#include <stdio.h>\n\nint main(void) {\n");
+            printf("#include <stdio.h>\n#include <stdbool.h>\n\nint main(void) {\n");
             codegen_main_open = 1;
         }
     }
@@ -219,8 +243,8 @@ stmt_list
 if_header
     : IF expr
     {
-        if ($2.ty != TY_INT) {
-            yyerror("if condition must be int (arithmetic / logical expression)");
+        if (!ty_is_condition($2.ty)) {
+            yyerror("if condition must be int or bool");
             free($2.code);
             YYERROR;
         }
@@ -282,6 +306,62 @@ stmt
         } else {
             sym_push($2, TY_STRING);
             printf("    const char *%s = %s;\n", $2, $5.code);
+            free($2);
+            free($5.code);
+        }
+    }
+    | VAR IDENT T_FLOAT SEMI
+    {
+        if (sym_find($2, NULL)) {
+            yyerror("duplicate variable");
+            free($2);
+        } else {
+            sym_push($2, TY_FLOAT);
+            printf("    double %s;\n", $2);
+            free($2);
+        }
+    }
+    | VAR IDENT T_FLOAT ASSIGN expr SEMI
+    {
+        if (sym_find($2, NULL)) {
+            yyerror("duplicate variable");
+            free($2);
+            free($5.code);
+        } else if ($5.ty != TY_FLOAT) {
+            yyerror("type mismatch: float expected");
+            free($2);
+            free($5.code);
+        } else {
+            sym_push($2, TY_FLOAT);
+            printf("    double %s = %s;\n", $2, $5.code);
+            free($2);
+            free($5.code);
+        }
+    }
+    | VAR IDENT T_BOOL SEMI
+    {
+        if (sym_find($2, NULL)) {
+            yyerror("duplicate variable");
+            free($2);
+        } else {
+            sym_push($2, TY_BOOL);
+            printf("    bool %s;\n", $2);
+            free($2);
+        }
+    }
+    | VAR IDENT T_BOOL ASSIGN expr SEMI
+    {
+        if (sym_find($2, NULL)) {
+            yyerror("duplicate variable");
+            free($2);
+            free($5.code);
+        } else if ($5.ty != TY_BOOL) {
+            yyerror("type mismatch: bool expected");
+            free($2);
+            free($5.code);
+        } else {
+            sym_push($2, TY_BOOL);
+            printf("    bool %s = %s;\n", $2, $5.code);
             free($2);
             free($5.code);
         }
@@ -393,8 +473,8 @@ stmt
     }
     | FOR expr
     {
-        if ($2.ty != TY_INT) {
-            yyerror("for condition must be int (arithmetic / logical expression)");
+        if (!ty_is_condition($2.ty)) {
+            yyerror("for condition must be int or bool");
             free($2.code);
             YYERROR;
         }
@@ -448,6 +528,23 @@ expr
         $$.ty = TY_INT;
         $$.code = strdup(buf);
     }
+    | FLOAT_LIT
+    {
+        char buf[64];
+        snprintf(buf, sizeof buf, "%.17g", $1);
+        $$.ty = TY_FLOAT;
+        $$.code = strdup(buf);
+    }
+    | TRUE_LIT
+    {
+        $$.ty = TY_BOOL;
+        $$.code = strdup("true");
+    }
+    | FALSE_LIT
+    {
+        $$.ty = TY_BOOL;
+        $$.code = strdup("false");
+    }
     | STR_LIT
     {
         $$.ty = TY_STRING;
@@ -470,13 +567,13 @@ expr
     | LPAREN expr RPAREN { $$ = $2; }
     | MINUS expr %prec UMINUS
     {
-        if ($2.ty != TY_INT) {
-            yyerror("unary minus on non-int");
+        if (!ty_is_arith($2.ty)) {
+            yyerror("unary minus only for int or float");
             free($2.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
         } else {
-            $$.ty = TY_INT;
+            $$.ty = $2.ty;
             char *u = malloc(strlen($2.code) + 4);
             sprintf(u, "(-%s)", $2.code);
             free($2.code);
@@ -485,14 +582,14 @@ expr
     }
     | expr PLUS expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("+ only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("+ requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
         } else {
-            $$.ty = TY_INT;
+            $$.ty = $1.ty;
             $$.code = fmt_binary("+", $1.code, $3.code);
             free($1.code);
             free($3.code);
@@ -500,14 +597,14 @@ expr
     }
     | expr MINUS expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("- only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("- requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
         } else {
-            $$.ty = TY_INT;
+            $$.ty = $1.ty;
             $$.code = fmt_binary("-", $1.code, $3.code);
             free($1.code);
             free($3.code);
@@ -515,14 +612,14 @@ expr
     }
     | expr STAR expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("* only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("* requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
         } else {
-            $$.ty = TY_INT;
+            $$.ty = $1.ty;
             $$.code = fmt_binary("*", $1.code, $3.code);
             free($1.code);
             free($3.code);
@@ -530,14 +627,14 @@ expr
     }
     | expr SLASH expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("/ only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("/ requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
         } else {
-            $$.ty = TY_INT;
+            $$.ty = $1.ty;
             $$.code = fmt_binary("/", $1.code, $3.code);
             free($1.code);
             free($3.code);
@@ -545,8 +642,8 @@ expr
     }
     | expr LT expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("comparison only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("< requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
@@ -560,8 +657,8 @@ expr
     }
     | expr GT expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("comparison only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("> requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
@@ -575,8 +672,8 @@ expr
     }
     | expr LE expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("comparison only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror("<= requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
@@ -590,8 +687,8 @@ expr
     }
     | expr GE expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("comparison only for int");
+        if ($1.ty != $3.ty || !ty_is_arith($1.ty)) {
+            yyerror(">= requires matching int or matching float operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
@@ -605,38 +702,50 @@ expr
     }
     | expr EQEQ expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("== only for int");
+        if ($1.ty != $3.ty) {
+            yyerror("== operands type mismatch");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
-        } else {
+        } else if (ty_is_arith($1.ty) || $1.ty == TY_BOOL) {
             $$.ty = TY_INT;
             $$.code = fmt_binary("==", $1.code, $3.code);
             free($1.code);
             free($3.code);
-        }
-    }
-    | expr NE expr
-    {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("!= only for int");
+        } else {
+            yyerror("== not defined for this type");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
             $$.code = strdup("0");
-        } else {
+        }
+    }
+    | expr NE expr
+    {
+        if ($1.ty != $3.ty) {
+            yyerror("!= operands type mismatch");
+            free($1.code);
+            free($3.code);
+            $$.ty = TY_INT;
+            $$.code = strdup("0");
+        } else if (ty_is_arith($1.ty) || $1.ty == TY_BOOL) {
             $$.ty = TY_INT;
             $$.code = fmt_binary("!=", $1.code, $3.code);
             free($1.code);
             free($3.code);
+        } else {
+            yyerror("!= not defined for this type");
+            free($1.code);
+            free($3.code);
+            $$.ty = TY_INT;
+            $$.code = strdup("0");
         }
     }
     | expr ANDAND expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("&& only for int");
+        if ($1.ty != $3.ty || ($1.ty != TY_INT && $1.ty != TY_BOOL)) {
+            yyerror("&& requires matching int or matching bool operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;
@@ -650,8 +759,8 @@ expr
     }
     | expr OROR expr
     {
-        if ($1.ty != TY_INT || $3.ty != TY_INT) {
-            yyerror("|| only for int");
+        if ($1.ty != $3.ty || ($1.ty != TY_INT && $1.ty != TY_BOOL)) {
+            yyerror("|| requires matching int or matching bool operands");
             free($1.code);
             free($3.code);
             $$.ty = TY_INT;

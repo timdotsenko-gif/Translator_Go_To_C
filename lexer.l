@@ -35,6 +35,9 @@ static int yy_prev_token = 0;
 static int lex_want_semi_after(int prev) {
     switch (prev) {
     case INT_LIT:
+    case FLOAT_LIT:
+    case TRUE_LIT:
+    case FALSE_LIT:
     case STR_LIT:
     case PLUSPLUS:
     case MINUSMINUS:
@@ -77,7 +80,11 @@ static int lex_want_semi_after(int prev) {
 "else"      { RET(ELSE); }
 "for"       { RET(FOR); }
 "int"       { RET(T_INT); }
+"float"     { RET(T_FLOAT); }
+"bool"      { RET(T_BOOL); }
 "string"    { RET(T_STRING); }
+"true"      { RET(TRUE_LIT); }
+"false"     { RET(FALSE_LIT); }
 fmt\.Println { RET(FMT_PRINTLN); }
 
 ":="        { RET(COLONEQ); }
@@ -103,6 +110,11 @@ fmt\.Println { RET(FMT_PRINTLN); }
 ")"         { RET(RPAREN); }
 ","         { RET(COMMA); }
 ";"         { RET(SEMI); }
+
+([0-9]+\.[0-9]*|[0-9]*\.[0-9]+) {
+    yylval.fval = strtod(yytext, NULL);
+    RET(FLOAT_LIT);
+}
 
 [0-9]+      { yylval.ival = atoi(yytext); RET(INT_LIT); }
 
